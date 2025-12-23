@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>벅샷 룰렛</title>
+<style>
+body { font-family: 'Courier New', monospace; background:#1a1a1a; color:#e0e0e0; display:flex; justify-content:center; align-items:center; min-height:100vh; margin:0;}
+#game-container { width:90%; max-width:600px; padding:20px; border:3px solid #6b0000; background:#2c2c2c; text-align:center; display:none; }
+h1 { color:#ff4500; }
+.status-box { width:45%; display:inline-block; border:1px solid #555; padding:10px; vertical-align:top; }
+#info-box { margin-top:20px; padding:15px; background:#444; }
+#game-log { margin-top:10px; max-height:180px; overflow-y:auto; text-align:left; font-size:0.9em; border-top:1px dashed #777; padding-top:10px; }
+button { padding:10px 20px; margin:5px; font-size:16px; background:#ff4500; color:white; border:none; cursor:pointer; }
+button:disabled { background:#555; cursor:not-allowed; }
+#start-screen { text-align:center; }
+</style>
+</head>
+<body>
+
+<div id="start-screen">
+    <h1>벅샷 룰렛</h1>
+    <button id="start-btn-dealer">딜러와 게임</button>
+    <button id="start-btn-friend">친구와 게임</button>
+</div>
+
+<div id="game-container">
+    <div id="player1-box" class="status-box">
+        <h2>플레이어 1</h2>
+        HP: <span id="player1-hp"></span>
+    </div>
+    <div id="player2-box" class="status-box">
+        <h2 id="player2-title">딜러</h2>
+        HP: <span id="player2-hp"></span>
+    </div>
+
+    <div id="info-box">
+        <p>
+            남은 탄환: <span id="ammo-count"></span>
+            (실탄 <span id="live-count"></span> /
+             공포탄 <span id="blank-count"></span>)
+        </p>
+        <p id="current-turn-info"></p>
+        <div id="game-log"></div>
+    </div>
+
+    <div>
+        <button id="shoot-self-btn">자신에게 쏘기</button>
+        <button id="shoot-opponent-btn">상대에게 쏘기</button>
+        <button id="dealer-next-btn" disabled>딜러 행동 진행</button>
+        <button id="restart-btn" style="display:none;">다시 시작</button>
+    </div>
+</div>
+
+<script>
+let playerHP1, playerHP2, ammoArray, isPlayer1Turn, isDealerMode;
+let dealerStep, dealerPlannedTarget;
+
+const player1Display = document.getElementById('player1-hp');
+const player2Display = document.getElementById('player2-hp');
+const player2Title = document.getElementById('player2-title');
+const ammoCountDisplay = document.getElementById('ammo-count');
+const liveCountDisplay = document.getElementById('live-count');
+const blankCountDisplay = document.getElementById('blank-count');
+const gameLog = document.getElementById('game-log');
+const turnInfo = document.getElementById('current-turn-info');
+const shootSelfBtn = document.getElementById('shoot-self-btn');
+const shootOpponentBtn = document.getElementById('shoot-opponent-btn');
+const dealerNextBtn = document.getElementById('dealer-next-btn');
+const restartBtn = document.getElementById('restart-btn');
+const startScreen = document.getElementById('start-screen');
+const startBtnDealer = document.getElementById('start-btn-dealer');
+const startBtnFriend = document.getElementById('start-btn-friend');
+const gameContainer = document.getElementById('game-container');
+
+function logMessage(msg){
+    const p = document.createElement('p');
+    p.innerHTML = msg;
+    gameLog.appendChild(p);
+    gameLog.scrollTop = gameLog.scrollHeight;
+}
+
+function setButtonState(on){
+    shootSelfBtn.disabled = !on;
+    shootOpponentBtn.disabled = !on;
+}
+
+function updateGameStatus(){
+    player1Display.textContent = playerHP1;
+    player2Display.textContent = playerHP2;
+    const live = ammoArray.filter(a => a==='live').length;
+    const blank = ammoArray.length - live;
+    ammoCountDisplay.textContent = ammoArray.length;
+    liveCountDisplay.textContent = live;
+    blankCountDisplay.textContent = blank;
+
+    if(playerHP1<=0 || playerHP2<=0){
+        logMessage(`*** 게임 종료! ${playerHP1<=0?(isDealerMode?'딜러':'플레이어 2'):'플레이어 1'} 승리! ***`);
+        setButtonState(false);
+        dealerNextBtn.disabled = true;
+        turnInfo.textContent = '게임 종료';
+        restartBtn.style.display = 'inline-block';
+        return;
+    }
+
+    turnInfo.textContent = isPlayer1Turn?'플레이어 1 턴':(isDealerMode?'딜러 턴':'플레이어 2 턴');
+}
+
+function switchTurn(){
+    isPlayer1Turn = !isPlayer1Turn;
+    updateGameStatus();
+
+    if(playerHP1<=0 || playerHP2<=0) return;
+
+    if(!isDealerMode){
+        logMessage(`➡️ ${isPlayer1Turn?'플레이어 1':'플레이어 2'}의 턴입니다.`);
+        setButtonState(true);
+    } else {
+        if(isPlayer1Turn){
+            logMessage('➡️ 플레이어 턴입니다.');
+            setButtonState(true);
+        } else {
+            logMessage('➡️ 딜러 턴입니다.');
+            setButtonState(false);
+            dealerTurn();
+        }
+    }
+}
+
+function loadNewRound(){
+    const total = Math.floor(Math.random()*4)+4; // 4~7발
+    const live = Math.floor(total/2)+Math.floor(Math.random()*2);
+    const blank = total - live;
+    let tempArray = [...Array(live).fill('live'), ...Array(blank).fill('blank')];
+
+    // 섞기 + 3연속 방지
+    for(let i=tempArray.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1));
+        [tempArray[i],tempArray[j]] = [tempArray[j],tempArray[i]];
+    }
+    for(let i=2;i<tempArray.length;i++){
+        if(tempArray[i]===tempArray[i-1] && tempArray[i]===tempArray[i-2]){
+            for(let j=i+1;j<tempArray.length;j++){
+                if(tempArray[j]!==tempArray[i]){
+                    [tempArray[i],tempArray[j]]=[tempArray[j],tempArray[i]];
+                    break;
+                }
+            }
+        }
+    }
+
+    ammoArray = tempArray;
+    const liveCount = ammoArray.filter(a => a==='live').length;
+    const blankCount = ammoArray.length - liveCount;
+    logMessage(`--- 새 라운드! 총 ${ammoArray.length}발 장전됨. 실탄 ${liveCount}개, 공포탄 ${blankCount}개 ---`);
+    updateGameStatus();
+
+    // 현재 턴 플레이어 버튼 활성화
+    if(!isDealerMode){ 
+        setButtonState(true);
+    } else {
+        if(isPlayer1Turn){
+            setButtonState(true);
+        } else {
+            setButtonState(false);
+            dealerTurn();
+        }
+    }
+}
+
+function shoot(target){
+    if(ammoArray.length===0){setTimeout(loadNewRound,500); return;}
+    const shot = ammoArray.shift();
+    const shooter = isPlayer1Turn?'플레이어 1':(isDealerMode?'딜러':'플레이어 2');
+
+    if(shot==='live'){
+        if(target==='self'){isPlayer1Turn?playerHP1--:playerHP2--; logMessage(`💣 실탄! ${shooter}이(가) 자신에게 맞았습니다.`);}
+        else{isPlayer1Turn?playerHP2--:playerHP1--; logMessage(`💥 실탄! ${shooter}이(가) 상대에게 맞췄습니다.`);}
+        switchTurn();
+    } else {
+        if(target==='self'){
+            logMessage(`💨 공포탄! ${shooter}이(가) 자신에게 쏘았지만 안전했습니다.`);
+            if(isDealerMode && !isPlayer1Turn){dealerStep=0; dealerNextBtn.disabled=false;}
+            else setButtonState(true);
+        } else {
+            logMessage(`💨 공포탄! ${shooter}이(가) 상대에게 쐈지만 헛발입니다.`);
+            switchTurn();
+        }
+    }
+    updateGameStatus();
+
+    if(ammoArray.length===0 && playerHP1>0 && playerHP2>0){
+        setTimeout(loadNewRound,1000);
+    }
+}
+
+function dealerTurn(){
+    if(!isDealerMode || isPlayer1Turn || playerHP1<=0 || playerHP2<=0) return;
+    dealerStep = 0;
+    dealerPlannedTarget = null;
+    logMessage('🤖 딜러 턴 준비 (버튼을 눌러 진행)');
+    dealerNextBtn.disabled = false;
+}
+
+dealerNextBtn.onclick=function(){
+    if(isPlayer1Turn) return;
+    const total = ammoArray.length;
+    const live = ammoArray.filter(a => a==='live').length;
+    const blank = total-live;
+    const liveProb = total>0? live/total : 0;
+
+    if(dealerStep===0){
+        logMessage(`🧠 딜러 분석: 실탄 ${live}, 공포탄 ${blank} (실탄확률 ${Math.round(liveProb*100)}%)`);
+        dealerStep++;
+        return;
+    }
+    if(dealerStep===1){
+        let attackScore = liveProb*2 + (playerHP1===1?1.5:0);
+        let selfScore = (1-liveProb)*1.5 + (playerHP2===1?1:0);
+        if(blank>live) selfScore += 0.5;
+        dealerPlannedTarget = attackScore>selfScore?'opponent':'self';
+        logMessage(dealerPlannedTarget==='opponent'?'🤖 딜러 판단: 공격 → 플레이어 1':'🤖 딜러 판단: 턴 유지 → 자신');
+        dealerStep++;
+        return;
+    }
+    if(dealerStep===2){
+        dealerNextBtn.disabled=true;
+        shoot(dealerPlannedTarget);
+    }
+};
+
+shootSelfBtn.onclick=function(){shoot('self');};
+shootOpponentBtn.onclick=function(){shoot('opponent');};
+
+function initGame(dealerMode){
+    isDealerMode = dealerMode;
+    playerHP1 = 4; playerHP2 = 4;
+    ammoArray = [];
+    isPlayer1Turn = true;
+    dealerStep = 0;
+    dealerPlannedTarget = null;
+    gameLog.innerHTML='';
+    restartBtn.style.display='none';
+    startScreen.style.display='none';
+    gameContainer.style.display='block';
+    player2Title.textContent = isDealerMode?'딜러':'플레이어 2';
+    logMessage('*** 게임 시작 ***');
+    updateGameStatus();
+    loadNewRound();
+}
+
+startBtnDealer.onclick=function(){initGame(true);};
+startBtnFriend.onclick=function(){initGame(false);};
+restartBtn.onclick=function(){initGame(isDealerMode);};
+</script>
+</body>
+</html>
